@@ -1,0 +1,122 @@
+@page "/"
+@using MeinMemory.Services
+@inject HighscoreService HighscoreService
+
+<div class="container">
+    <h1>MeinMemory (Blazor WASM)</h1>
+    <div class="toolbar">
+        <label>Spieler 1: <input @bind="playerOneName" /></label>
+        <label>Spieler 2: <input @bind="playerTwoName" /></label>
+        <button class="btn primary" @onclick="StartGame">Neues Spiel</button>
+        <button class="btn" @onclick="ResetHighscores">Highscores löschen</button>
+    </div>
+    <div class="small">Züge: @moves &nbsp;|&nbsp;Aktueller Spieler: @currentPlayerName</div>
+
+    <div class="grid">
+        @foreach (var card in cards)
+        {
+            <div class="card @(card.IsRevealed || card.IsMatched ? "flipped" : "")" @onclick="() => OnCardClicked(card)">
+                <div class="card-inner">
+                    <div class="card-front card-face">
+                        <img src="@card.ImageUrl" style="max-width:90%;max-height:90%;object-fit:cover;" />
+                    </div>
+                    <div class="card-back card-face">?</div>
+                </div>
+            </div>
+        }
+    </div>
+
+    <div class="highscores">
+        <h3>Highscores</h3>
+        @if (highscores.Any())
+        {
+            <ol>
+            @foreach (var hs in highscores.OrderBy(h => h.Moves).Take(10))
+            {
+                <li>@hs.PlayerName — @hs.Moves Züge — @hs.Date.ToString("dd.MM.yyyy")</li>
+            }
+            </ol>
+        }
+        else
+        {
+            <p>Keine Highscores vorhanden.</p>
+        }
+    </div>
+</div>
+
+@code{
+    List<CardModel> cards = new();
+    int moves = 0;
+    string playerOneName = "Spieler 1";
+    string playerTwoName = "Spieler 2";
+    int currentPlayer = 0; // 0 or 1
+    string currentPlayerName => currentPlayer == 0 ? playerOneName : playerTwoName;
+    List<HighscoreItem> highscores = new();
+    CardModel? firstChoice = null;
+    bool lockBoard = false;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadHighscores();
+        StartGame();
+    }
+
+    async Task LoadHighscores() {
+        highscores = await HighscoreService.GetHighscores();
+    }
+
+    void StartGame()
+    {
+        moves = 0;
+        currentPlayer = 0;
+        firstChoice = null;
+        lockBoard = false;
+        cards = MemoryDeck.CreateDeck(5, 4);
+    }
+
+    async Task OnCardClicked(CardModel card)
+    {
+        if (lockBoard || card.IsMatched || card.IsRevealed) return;
+        card.IsRevealed = true;
+        if (firstChoice == null)
+        {
+            firstChoice = card;
+            return;
+        }
+
+        moves++;
+        lockBoard = true;
+        await Task.Delay(700);
+        
+        if (firstChoice.ImageKey == card.ImageKey)
+        {
+            // match
+            firstChoice.IsMatched = true;
+            card.IsMatched = true;
+            firstChoice = null;
+            lockBoard = false;
+            // current player keeps turn
+            if (cards.All(c => c.IsMatched))
+            {
+                // save highscore
+                await HighscoreService.AddHighscore(new HighscoreItem{ PlayerName = currentPlayerName, Moves = moves, Date = DateTime.Now });
+                await LoadHighscores();
+            }
+        }
+        else
+        {
+            // mismatch
+            firstChoice.IsRevealed = false;
+            card.IsRevealed = false;
+            firstChoice = null;
+            lockBoard = false;
+            currentPlayer = 1 - currentPlayer;
+        }
+    }
+
+    async Task ResetHighscores()
+    {
+        await HighscoreService.ClearHighscores();
+        await LoadHighscores();
+    }
+}
